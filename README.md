@@ -25,18 +25,22 @@ Resultat i `dist/`:
 - **macOS:** `KD-Mail-<version>-macOS.pkg` (anbefalet) og `KD-Mail-<version>-macOS.dmg`. Universel (Intel og Apple Silicon), ad hoc-signeret på en rigtig Mac med Apples `codesign`.
 - **Linux:** `kd-mail_<version>_amd64.deb` (Ubuntu/Debian/Mint) og `kd-mail-<version>.x86_64.rpm` (Fedora/openSUSE).
 
-## Byg (anbefalet: GitHub)
+## Byg og udgiv
 
-1. Læg mappen i et GitHub-repository, fx `kd-dk/kd-mail`.
-2. Gå til **Actions → Byg KD Mail → Run workflow**.
-3. Efter ca. 15 minutter (første gang ca. 30 minutter) kan du hente installationsfilerne under *Artifacts*.
-4. Et tag som `v1.0` laver en *Release* med filerne, som kan linkes fra kd.dk.
+**Udgiv en ny version til brugerne:** Actions → **Byg KD Mail** → **Run workflow** → sæt kryds i
+**Udgiv som ny version til brugerne** → **Run workflow**. Efter ca. 25 minutter ligger en ny
+udgivelse under **Releases** med installationsfiler og vejledning på dansk.
 
-Workflowet kører også automatisk hver mandag, så nye sikkerhedsopdateringer
-fra Thunderbird kommer med.
+**Faste links til kd.dk**, der altid peger på den nyeste version:
 
-Lokalt på Linux kan du køre `./build.sh`. Det kræver nsis, p7zip, hfsprogs,
-rpm, node, python3-pil, `dmg`/`hfsplus` (mozilla/libdmg-hfsplus) og `rcodesign`.
+- Windows: https://github.com/kdmail/kd-mail/releases/latest/download/KD-Mail-Windows.exe
+- Mac: https://github.com/kdmail/kd-mail/releases/latest/download/KD-Mail-Mac.pkg
+- Linux (Ubuntu/Mint/Debian): https://github.com/kdmail/kd-mail/releases/latest/download/KD-Mail-Linux.deb
+- Linux (Fedora/openSUSE): https://github.com/kdmail/kd-mail/releases/latest/download/KD-Mail-Linux.rpm
+- Oversigt: https://github.com/kdmail/kd-mail/releases/latest
+
+**Kun til test:** Kør workflowet uden kryds. Filerne ligger så under *Artifacts* på kørslen.
+Hver mandag bygges der automatisk uden udgivelse, men KD-tilføjelsen opdateres altid hos brugerne.
 
 ## Nye versioner
 

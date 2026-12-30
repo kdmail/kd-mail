@@ -37,6 +37,7 @@ PY
 echo "== Henter Thunderbird"
 python3 scripts/fetch.py "$TB_VERSION" "$TB_LOCALE" downloads "${PLATS[@]}"
 TBV="$(cat downloads/VERSION)"; KDV="${TBV}-kd${KD_REVISION}"
+echo "$KDV" > build/KDV
 echo "   KD Mail $KDV"
 
 if [[ " ${PLATS[*]} " == *" win "* ]] && [ ! -d scripts/node_modules ]; then (cd scripts && npm install --silent); fi
