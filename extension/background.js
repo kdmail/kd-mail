@@ -22,6 +22,17 @@ async function checkFirstRun() {
   }
   if (!existing) {
     kdSetupShown = true;
+    // Hent først en evt. nyere KD-tilføjelse (højst 8 sekunder). Findes der en,
+    // genstarter tilføjelsen sig selv og viser velkomstskærmen fra den nye version.
+    try {
+      const updated = await Promise.race([
+        browser.kdAccount.checkForUpdate(),
+        new Promise((r) => setTimeout(() => r(false), 8000)),
+      ]);
+      if (updated) return;
+    } catch (e) {
+      console.error("KD Mail: opdateringstjek fejlede", e);
+    }
     await openSetupWindow("new");
   }
 }

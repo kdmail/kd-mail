@@ -45,20 +45,51 @@ async function storeLogin(scheme, host, username, password) {
   await Services.logins.addLoginAsync(info);
 }
 
+// Sæt kun egenskaber, som Thunderbird-versionen kender – ukendte navne giver ellers en fejl
+function trySet(obj, prop, value) {
+  try {
+    if (prop in obj) {
+      obj[prop] = value;
+      return true;
+    }
+  } catch (e) {
+    console.error(`KD Mail: kunne ikke sætte ${prop}`, e);
+  }
+  return false;
+}
+
 function applySignature(identity, html) {
-  identity.htmlSigFormat = true;
-  identity.htmlSigText = html;
-  identity.attachSignature = false;
-  identity.suppressSigSep = true; // ingen "-- " linje
-  identity.sigBottom = true;
-  identity.sigOnReply = true;
-  identity.sigOnForward = true;
-  identity.composeHtml = true;
+  trySet(identity, "htmlSigFormat", true);
+  trySet(identity, "htmlSigText", html);
+  trySet(identity, "attachSignature", false);
+  trySet(identity, "suppressSigSep", true); // ingen "-- " linje
+  trySet(identity, "sigBottom", true);
+  trySet(identity, "sigOnReply", true);
+  trySet(identity, "sigOnForward", true);
+  trySet(identity, "composeHtml", true);
+}
+
+function outgoingService() {
+  // TB 128+: MailServices.outgoingServer, ældre: MailServices.smtp
+  return MailServices.outgoingServer || MailServices.smtp;
+}
+
+function findOutgoing(email) {
+  const svc = outgoingService();
+  for (const server of svc.servers) {
+    let host = "";
+    try {
+      host = server.QueryInterface(Ci.nsISmtpServer).hostname;
+    } catch (e) {
+      host = server.hostname || server.serverURI?.host || "";
+    }
+    if (host === KD.smtp.host && server.username === email) return server;
+  }
+  return null;
 }
 
 function createOutgoing(email) {
-  // TB 128+: MailServices.outgoingServer, ældre: MailServices.smtp
-  const svc = MailServices.outgoingServer || MailServices.smtp;
+  const svc = outgoingService();
   let server;
   try {
     server = svc.createServer("smtp");
@@ -108,45 +139,92 @@ this.kdAccount = class extends ExtensionCommon.ExtensionAPI {
             );
           }
           const am = MailServices.accounts;
-
-          // Indgående (IMAP)
-          const incoming = am.createIncomingServer(email, KD.imap.host, "imap");
-          incoming.port = KD.imap.port;
-          incoming.socketType = Ci.nsMsgSocketType.alwaysSTARTTLS;
-          incoming.authMethod = Ci.nsMsgAuthMethod.passwordCleartext;
-          incoming.prettyName = email;
-
-          // Udgående (SMTP)
-          const outgoing = createOutgoing(email);
-
-          // Adgangskoder i Thunderbirds adgangskodelager
-          await storeLogin("imap", KD.imap.host, email, password);
-          await storeLogin("smtp", KD.smtp.host, email, password);
-
-          // Identitet + signatur
-          const identity = am.createIdentity();
-          identity.email = email;
-          identity.fullName = fullName;
-          identity.smtpServerKey = outgoing.key;
-          identity.valid = true;
-          applySignature(identity, signatureHtml);
-
-          const account = am.createAccount();
-          account.incomingServer = incoming;
-          account.addIdentity(identity);
-          if (!am.defaultAccount) am.defaultAccount = account;
-
+          let step = "start";
+          let incoming = null, createdIncoming = false;
+          let outgoing = null, createdOutgoing = false;
+          let account = null;
           try {
-            am.saveAccountInfo();
-          } catch (e) {}
-          Services.prefs.savePrefFile(null);
+            // Indgående (IMAP) – genbrug serveren, hvis et tidligere forsøg nåede at oprette den
+            step = "indgående server (IMAP)";
+            incoming = am.findServer(email, KD.imap.host, "imap");
+            if (!incoming) {
+              incoming = am.createIncomingServer(email, KD.imap.host, "imap");
+              createdIncoming = true;
+            }
+            trySet(incoming, "port", KD.imap.port);
+            trySet(incoming, "socketType", Ci.nsMsgSocketType.alwaysSTARTTLS);
+            trySet(incoming, "authMethod", Ci.nsMsgAuthMethod.passwordCleartext);
+            trySet(incoming, "prettyName", email);
 
-          // Hent mappelisten med det samme
-          try {
-            incoming.performExpand(null);
-          } catch (e) {}
+            // Udgående (SMTP)
+            step = "udgående server (SMTP)";
+            outgoing = findOutgoing(email);
+            if (!outgoing) {
+              outgoing = createOutgoing(email);
+              createdOutgoing = true;
+            }
 
-          return { accountId: account.key, identityId: identity.key, email };
+            // Adgangskoder – fejler det, spørger Thunderbird blot efter adgangskoden første gang
+            step = "adgangskode";
+            try {
+              await storeLogin("imap", KD.imap.host, email, password);
+              await storeLogin("smtp", KD.smtp.host, email, password);
+            } catch (e) {
+              console.error("KD Mail: kunne ikke gemme adgangskoden", e);
+            }
+
+            // Identitet + signatur
+            step = "identitet";
+            const identity = am.createIdentity();
+            identity.email = email;
+            identity.fullName = fullName;
+            if (!trySet(identity, "smtpServerKey", outgoing.key)) {
+              trySet(identity, "outgoingServerKey", outgoing.key);
+            }
+            trySet(identity, "valid", true);
+            applySignature(identity, signatureHtml);
+
+            // Konto – genbrug en konto, der allerede bruger serveren
+            step = "konto";
+            try {
+              account = am.findAccountForServer(incoming);
+            } catch (e) {
+              account = null;
+            }
+            if (!account) {
+              account = am.createAccount();
+              account.incomingServer = incoming;
+            }
+            account.addIdentity(identity);
+            if (!am.defaultAccount) am.defaultAccount = account;
+
+            step = "gem";
+            try {
+              am.saveAccountInfo();
+            } catch (e) {}
+            Services.prefs.savePrefFile(null);
+
+            // Hent mappelisten med det samme
+            try {
+              incoming.performExpand(null);
+            } catch (e) {}
+
+            return { accountId: account.key, identityId: identity.key, email };
+          } catch (e) {
+            console.error(`KD Mail: kontooprettelse fejlede ved ${step}`, e);
+            // Ryd op, så et nyt forsøg starter forfra
+            if (!account) {
+              try {
+                if (createdIncoming && incoming) am.removeIncomingServer(incoming, true);
+              } catch (e2) {}
+              try {
+                if (createdOutgoing && outgoing) outgoingService().deleteServer(outgoing);
+              } catch (e2) {}
+            }
+            throw new ExtensionUtils.ExtensionError(
+              `Kontoen kunne ikke oprettes (${step}): ${e && e.message ? e.message : e}`
+            );
+          }
         },
 
         async checkForUpdate() {
