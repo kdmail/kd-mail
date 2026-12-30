@@ -2,6 +2,11 @@ name: Byg KD Mail
 
 on:
   workflow_dispatch:
+    inputs:
+      udgiv:
+        description: "Udgiv som ny version til brugerne (vises under Releases)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
   schedule:
@@ -55,11 +60,20 @@ jobs:
             dist/*
             !dist/*.exe
 
-      - name: Udgiv (ved tag)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
+      - name: Gør filer klar til udgivelse
+        run: |
+          mkdir -p udgivelse
+          cp dist/*.exe udgivelse/KD-Mail-Windows.exe
+          cp dist/*.deb udgivelse/KD-Mail-Linux.deb
+          cp dist/*.rpm udgivelse/KD-Mail-Linux.rpm
+          cp build/KDV udgivelse/KDV
+          cat downloads/VERSION > udgivelse/TBV
+
+      - uses: actions/upload-artifact@v7
         with:
-          files: dist/*
+          name: udgivelse-windows-linux
+          path: udgivelse/*
+          retention-days: 7
 
   mac:
     name: macOS
@@ -83,8 +97,52 @@ jobs:
           name: KD-Mail-macOS
           path: dist/*
 
-      - name: Udgiv (ved tag)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
+      - name: Gør filer klar til udgivelse
+        run: |
+          mkdir -p udgivelse
+          cp dist/*.pkg udgivelse/KD-Mail-Mac.pkg
+          cp dist/*.dmg udgivelse/KD-Mail-Mac.dmg
+
+      - uses: actions/upload-artifact@v7
         with:
-          files: dist/*
+          name: udgivelse-mac
+          path: udgivelse/*
+          retention-days: 7
+
+  udgiv:
+    name: Udgiv til brugerne
+    # Kører kun når "Udgiv" er sat kryds ved, eller når der laves et tag (v...)
+    if: inputs.udgiv || startsWith(github.ref, 'refs/tags/')
+    needs: [windows-linux, mac]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: udgivelse-*
+          merge-multiple: true
+          path: udgivelse
+
+      - name: Version og udgivelsestekst
+        id: v
+        run: |
+          KDV="$(cat udgivelse/KDV)"; TBV="$(cat udgivelse/TBV)"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="v$KDV"; fi
+          sed -e "s/{{TAG}}/$TAG/g" -e "s/{{VERSION}}/$KDV/g" -e "s/{{TB}}/${TBV%esr}/g" \
+            packaging/release-notes.md > udgivelsestekst.md
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "navn=KD Mail $KDV" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          name: ${{ steps.v.outputs.navn }}
+          body_path: udgivelsestekst.md
+          make_latest: true
+          files: |
+            udgivelse/KD-Mail-Windows.exe
+            udgivelse/KD-Mail-Mac.pkg
+            udgivelse/KD-Mail-Mac.dmg
+            udgivelse/KD-Mail-Linux.deb
+            udgivelse/KD-Mail-Linux.rpm
